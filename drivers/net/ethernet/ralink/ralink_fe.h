@@ -356,6 +356,7 @@ struct ralink_fe_soc_data {
 
 	bool			rx4_v2;
 	bool			rx4_sp_valid;
+	bool			has_tso;
 	u32			tx4_port;
 	u32			vlan_id_base;
 
@@ -371,23 +372,29 @@ struct ralink_fe_soc_data {
 	u32			foe_entries;
 };
 
-struct ralink_fe_tx_ring {
-	struct ralink_fe_tx_desc	*desc;
-	dma_addr_t			desc_dma;
-
-	u16				cpu_idx;
-	u16				clean_idx;
-
-	struct sk_buff			*skb[RALINK_FE_TX_RING_SIZE];
-	u8				map[RALINK_FE_TX_RING_SIZE];
-
+struct ralink_fe_tx_stats {
 	struct u64_stats_sync		syncp;
 	u64				packets;
 	u64				bytes;
 	u64				errors;
 	u64				dropped;
-
 	u32				ring_full;
+};
+
+struct ralink_fe_tx_ring {
+	struct ralink_fe_tx_desc	*desc;
+	dma_addr_t			desc_dma;
+
+	void __iomem			*cpu_idx_reg;
+	void __iomem			*dma_idx_reg;
+
+	u32				cpu_idx;
+	u32				clean_idx;
+
+	struct ralink_fe_tx_stats	tstats;
+
+	struct sk_buff			*skb[RALINK_FE_TX_RING_SIZE];
+	u8				map[RALINK_FE_TX_RING_SIZE];
 };
 
 /* RX buffer (full page) */
@@ -396,28 +403,45 @@ struct ralink_fe_rx_buf {
 	dma_addr_t			dma;
 };
 
-struct ralink_fe_rx_ring {
-	struct ralink_fe_rx_desc	*desc;
-	dma_addr_t			desc_dma;
-
-	u16				cpu_idx;
-
-	struct page_pool		*pp;
-	struct ralink_fe_rx_buf		buf[RALINK_FE_RX_RING_SIZE];
-
+struct ralink_fe_rx_stats {
 	struct u64_stats_sync		syncp;
 	u64				packets;
 	u64				bytes;
 	u64				dropped;
-
 	u32				refill_fail;
+};
+
+struct ralink_fe_rx_ring {
+	struct ralink_fe_rx_desc	*desc;
+	dma_addr_t			desc_dma;
+
+	void __iomem			*cpu_idx_reg;
+
+	struct page_pool		*pp;
+	u32				cpu_idx;
+
+	struct ralink_fe_rx_stats	rstats;
+
+	struct ralink_fe_rx_buf		buf[RALINK_FE_RX_RING_SIZE];
+};
+
+struct ralink_fe_dim {
+	struct dim core;
+	u16 events;
+	u64 packets;
+	u64 bytes;
+};
+
+struct ralink_fe_dim_state {
+	struct ralink_fe_dim rx;
+	struct ralink_fe_dim tx;
+
+	spinlock_t lock;
+	u32 dly_int_cfg;
 };
 
 struct ralink_fe_priv {
 	void __iomem			*base;
-	void __iomem			*tx_cpu_idx[RALINK_FE_MAX_TXQ];
-	void __iomem			*tx_dma_idx[RALINK_FE_MAX_TXQ];
-	void __iomem			*rx_cpu_idx[RALINK_FE_MAX_RXQ];
 	void __iomem			*int_status;
 	void __iomem			*int_enable;
 
@@ -458,19 +482,7 @@ struct ralink_fe_priv {
 	struct napi_struct		rx_napi_all;
 	struct metadata_dst		*dsa_meta[RALINK_MAX_DSA_PORTS];
 
-	struct dim rx_dim;
-	struct dim tx_dim;
-	u32 dly_int_cfg;
-
-	u64 rx_dim_events;
-	u64 rx_dim_packets;
-	u64 rx_dim_bytes;
-
-	u64 tx_dim_events;
-	u64 tx_dim_packets;
-	u64 tx_dim_bytes;
-
-	spinlock_t dim_lock;
+	struct ralink_fe_dim_state	dim;
 
 	u32				msg_enable;
 };

@@ -106,9 +106,9 @@ static void ra_ppe_v1_config_engine(struct ra_ppe *ppe)
 	u32 mask, val;
 
 	mask = RA_PPE_TTL0_DROP |
-	       RA_PPE_VPRI_EN |
-	       RA_PPE_DPRI_EN |
-	       RA_PPE_ACL_PRI_EN |
+//	       RA_PPE_VPRI_EN |
+//	       RA_PPE_DPRI_EN |
+//	       RA_PPE_ACL_PRI_EN |
 	       RA_PPE_RED_MODE_MASK;
 
 	/*
@@ -120,9 +120,10 @@ static void ra_ppe_v1_config_engine(struct ra_ppe *ppe)
 	 *
 	 * VPRI/DPRI/ACL priority handling is enabled and RED mode is 1.
 	 */
-	val = RA_PPE_VPRI_EN |
-	      RA_PPE_DPRI_EN |
-	      RA_PPE_ACL_PRI_EN |
+	val = 0 |
+//	      RA_PPE_VPRI_EN |
+//	      RA_PPE_DPRI_EN |
+//	      RA_PPE_ACL_PRI_EN |
 	      FIELD_PREP(RA_PPE_RED_MODE_MASK, 1);
 
 	ra_ppe_m32(ppe, RA_REG_PPE_GLO_CFG, mask, val);

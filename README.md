@@ -1,3 +1,12 @@
+> [!IMPORTANT]
+> This repository has been superseded by the unified
+> [Ralink Ethernet Driver](https://github.com/routerwrt/ralink-eth).
+>
+> All further development and maintenance take place in the
+> unified driver repository.
+
+
+
 # Ralink FE
 
 net: ethernet: ralink: add FE and PPE driver

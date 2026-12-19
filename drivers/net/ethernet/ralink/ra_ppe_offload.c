@@ -630,6 +630,8 @@ ra_ppe_flow_replace(struct ra_ppe *ppe, struct flow_cls_offload *f)
 	if (err)
 		kfree(entry);
 
+	pr_info("PPE: entry done: %08x\n", entry);
+
 	return err;
 }
 

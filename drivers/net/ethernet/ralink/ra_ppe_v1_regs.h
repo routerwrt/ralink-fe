@@ -182,4 +182,22 @@ enum ra_ppe_v1_cpu_reason {
 	RA_PPE_V1_REASON_EXCEED_MTU		= 0xa1,
 };
 
+#define RA_REG_PPE_PRE_ACL      0x0218
+#define RA_REG_UP_RES           0x0288
+#define RA_REG_UP_MAP_VPRI      0x028c
+#define RA_REG_POLICY_TABLE     0x1000
+
+#define RA_PPE_FBC_ACL          BIT(5)
+#define RA_PPE_FMC_ACL          BIT(13)
+#define RA_PPE_FUC_ACL          BIT(21)
+
+#define RA_ACL_RANGE_MASK       (GENMASK(24, 16) | GENMASK(8, 0))
+#define RA_UP_AUP_MASK          GENMASK(14, 12)
+#define RA_UP_FUP_MASK          GENMASK(18, 16)
+
+#define RA_REG_PPE_PRE_MTR       0x021c
+#define RA_REG_PPE_PRE_AC        0x0220
+#define RA_REG_PPE_POST_MTR      0x0224
+#define RA_REG_PPE_POST_AC       0x0228
+
 #endif

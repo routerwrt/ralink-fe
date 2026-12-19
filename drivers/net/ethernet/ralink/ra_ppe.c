@@ -8,6 +8,7 @@
 #include "ralink_fe.h"
 #include "ra_ppe.h"
 #include "ra_ppe_offload.h"
+#include "ra_acl_v1.h"
 
 int ra_ppe_start(struct ra_ppe *ppe)
 {
@@ -63,7 +64,7 @@ int ra_ppe_init(struct ralink_fe_priv *priv)
 	ppe->foe_entry_size = ppe->ops->foe_entry_size;
 
 	spin_lock_init(&ppe->lock);
-
+	spin_lock_init(&ppe->reg_lock);
 	/*
 	 * Software flow state must exist before packets can ever be routed
 	 * through PPE.
@@ -95,6 +96,10 @@ int ra_ppe_init(struct ralink_fe_priv *priv)
 		if (err)
 			goto err_foe;
 	}
+
+	err = ra_acl_v1_init(ppe);
+	if (err)
+		return err;
 
 	return 0;
 
@@ -137,6 +142,8 @@ void ra_ppe_deinit(struct ra_ppe *ppe)
 		ppe->ops->deinit(ppe);
 
 	ra_ppe_offload_deinit(ppe);
+
+	ra_acl_v1_deinit(ppe);
 
 	if (!ppe->foe_table)
 		return;

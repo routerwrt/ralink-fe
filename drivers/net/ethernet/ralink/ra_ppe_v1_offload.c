@@ -194,16 +194,6 @@ ra_ppe_v1_resolve_output(struct ra_ppe *ppe,
 	struct net_device *br;
 #endif
 
-	/*
-	 * PPEv1 supports only 802.1Q VLAN insertion in this path.
-	 */
-	if (data->vlan.push &&
-	    data->vlan.push_proto != htons(ETH_P_8021Q)) {
-		NL_SET_ERR_MSG_MOD(f->common.extack,
-				   "PPEv1 supports 802.1Q VLAN push only");
-		return -EOPNOTSUPP;
-	}
-
 #if IS_ENABLED(CONFIG_NET_DSA)
 	dp = dsa_port_from_netdev(data->out_dev);
 	if (!IS_ERR(dp)) {
@@ -262,6 +252,8 @@ ra_ppe_v1_resolve_output(struct ra_ppe *ppe,
 		out->vlan1 |= 7 << VLAN_PRIO_SHIFT;
 		out->vlan1_action = RA_PPE_V1_ACT_INSERT;
 		out->dp = 2;
+
+		pr_info("FOE dest port: %d\n", dp->index);
 
 		goto pppoe;
 	}
@@ -564,10 +556,12 @@ ra_ppe_v1_offload_check(struct ra_ppe *ppe, u16 foe, bool keepalive)
 	 * so derive a stable CoS class from the actual FOE slot. Only
 	 * update PCP for DSA tag8021q as marked with PCP 7
 	 */
-	if (ppe->ralink_dsa &&
-			(bind.ipv4.vlan1 & VLAN_PRIO_MASK) ==
-			(7 << VLAN_PRIO_SHIFT)) {
-		u16 pcp = (foe & 3) << 1;
+	if (ppe->ralink_dsa) { // &&
+//			(bind.ipv4.vlan1 & VLAN_PRIO_MASK) ==
+//			(7 << VLAN_PRIO_SHIFT)) {
+//		u16 pcp = (foe & 3) << 1;
+		u16 pcp = 7; // testing
+		pr_info("bind foe: %d pcp 7\n", foe);
 
 		bind.ipv4.vlan1 &= ~VLAN_PRIO_MASK;
 		bind.ipv4.vlan1 |= pcp << VLAN_PRIO_SHIFT;

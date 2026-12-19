@@ -5,6 +5,8 @@
  */
 
 #include <generated/utsrelease.h>
+#include <asm/mach-ralink/ralink_regs.h>
+#include <asm/mach-ralink/mt7620.h>
 #include <linux/clk.h>
 #include <linux/etherdevice.h>
 #include <linux/if_vlan.h>
@@ -23,6 +25,7 @@
 #include <net/page_pool/helpers.h>
 
 #include "ralink_fe.h"
+#include "ralink_fe_tc.h"
 #include "ra_ppe.h"
 
 static u32 ralink_fe_r32(struct ralink_fe_priv *priv, u32 reg)
@@ -288,7 +291,7 @@ static void ralink_fe_dim_rx(struct work_struct *work)
 {
 	struct dim *dim = container_of(work, struct dim, work);
 	struct ralink_fe_priv *priv =
-		container_of(dim, struct ralink_fe_priv, rx_dim);
+		container_of(dim, struct ralink_fe_priv, dim.rx.core);
 	const struct ralink_fe_reg_map *pdma = priv->soc->reg_map;
 	struct dim_cq_moder profile;
 	u32 val, pint, ptime, old;
@@ -301,9 +304,9 @@ static void ralink_fe_dim_rx(struct work_struct *work)
 	ptime = min_t(u32, DIV_ROUND_UP(profile.usec, 20),
 		      FIELD_MAX(FE_DLY_INT_RX_PTIME));
 
-	spin_lock_bh(&priv->dim_lock);
+	spin_lock_bh(&priv->dim.lock);
 
-	old = priv->dly_int_cfg;
+	old = priv->dim.dly_int_cfg;
 
 	val = old;
 	val &= ~(FE_DLY_INT_RX_PINT | FE_DLY_INT_RX_PTIME);
@@ -312,11 +315,11 @@ static void ralink_fe_dim_rx(struct work_struct *work)
 	       FIELD_PREP(FE_DLY_INT_RX_PTIME, ptime);
 
 	if (val != old) {
-		priv->dly_int_cfg = val;
+		priv->dim.dly_int_cfg = val;
 		ralink_fe_w32(priv, pdma->dly_int_cfg, val);
 	}
 
-	spin_unlock_bh(&priv->dim_lock);
+	spin_unlock_bh(&priv->dim.lock);
 
 	dim->state = DIM_START_MEASURE;
 }
@@ -325,7 +328,7 @@ static void ralink_fe_dim_tx(struct work_struct *work)
 {
 	struct dim *dim = container_of(work, struct dim, work);
 	struct ralink_fe_priv *priv =
-		container_of(dim, struct ralink_fe_priv, tx_dim);
+		container_of(dim, struct ralink_fe_priv, dim.tx.core);
 	const struct ralink_fe_reg_map *pdma = priv->soc->reg_map;
 	struct dim_cq_moder profile;
 	u32 val, old, pint, ptime;
@@ -338,9 +341,9 @@ static void ralink_fe_dim_tx(struct work_struct *work)
 	ptime = min_t(u32, DIV_ROUND_UP(profile.usec, 20),
 		      FIELD_MAX(FE_DLY_INT_TX_PTIME));
 
-	spin_lock_bh(&priv->dim_lock);
+	spin_lock_bh(&priv->dim.lock);
 
-	old = priv->dly_int_cfg;
+	old = priv->dim.dly_int_cfg;
 	val = old;
 
 	val &= ~(FE_DLY_INT_TX_PINT | FE_DLY_INT_TX_PTIME);
@@ -349,11 +352,11 @@ static void ralink_fe_dim_tx(struct work_struct *work)
 	       FIELD_PREP(FE_DLY_INT_TX_PTIME, ptime);
 
 	if (val != old) {
-		priv->dly_int_cfg = val;
+		priv->dim.dly_int_cfg = val;
 		ralink_fe_w32(priv, pdma->dly_int_cfg, val);
 	}
 
-	spin_unlock_bh(&priv->dim_lock);
+	spin_unlock_bh(&priv->dim.lock);
 
 	dim->state = DIM_START_MEASURE;
 }
@@ -364,10 +367,10 @@ static int ralink_fe_dim_init(struct ralink_fe_priv *priv)
 	struct dim_cq_moder *rxp, *txp;
 	int ret;
 
-	spin_lock_init(&priv->dim_lock);
+	spin_lock_init(&priv->dim.lock);
 
-	INIT_WORK(&priv->rx_dim.work, ralink_fe_dim_rx);
-	INIT_WORK(&priv->tx_dim.work, ralink_fe_dim_tx);
+	INIT_WORK(&priv->dim.rx.core.work, ralink_fe_dim_rx);
+	INIT_WORK(&priv->dim.tx.core.work, ralink_fe_dim_tx);
 
 	ret = net_dim_init_irq_moder(priv->ndev,
 				     DIM_PROFILE_RX | DIM_PROFILE_TX,
@@ -390,8 +393,8 @@ static int ralink_fe_dim_init(struct ralink_fe_priv *priv)
 	memcpy(txp, ralink_tx_dim_profiles,
 	       sizeof(ralink_tx_dim_profiles));
 
-	priv->rx_dim.profile_ix = 0;
-	priv->tx_dim.profile_ix = 2;
+	priv->dim.rx.core.profile_ix = 0;
+	priv->dim.tx.core.profile_ix = 2;
 
 	return 0;
 }
@@ -403,8 +406,10 @@ static void ralink_fe_dim_hw_setup(struct ralink_fe_priv *priv)
 	u32 rx_pint, rx_ptime;
 	u32 tx_pint, tx_ptime;
 
-	rx = net_dim_get_rx_irq_moder(priv->ndev, &priv->rx_dim);
-	tx = net_dim_get_tx_irq_moder(priv->ndev, &priv->tx_dim);
+	rx = net_dim_get_rx_irq_moder(priv->ndev,
+				     &priv->dim.rx.core);
+	tx = net_dim_get_tx_irq_moder(priv->ndev,
+				     &priv->dim.tx.core);
 
 	rx_pint = min_t(u32, rx.pkts,
 			FIELD_MAX(FE_DLY_INT_RX_PINT));
@@ -416,7 +421,7 @@ static void ralink_fe_dim_hw_setup(struct ralink_fe_priv *priv)
 	tx_ptime = min_t(u32, DIV_ROUND_UP(tx.usec, 20),
 			 FIELD_MAX(FE_DLY_INT_TX_PTIME));
 
-	priv->dly_int_cfg =
+	priv->dim.dly_int_cfg =
 		FE_DLY_INT_RX_EN |
 		FIELD_PREP(FE_DLY_INT_RX_PINT, rx_pint) |
 		FIELD_PREP(FE_DLY_INT_RX_PTIME, rx_ptime) |
@@ -425,7 +430,7 @@ static void ralink_fe_dim_hw_setup(struct ralink_fe_priv *priv)
 		FIELD_PREP(FE_DLY_INT_TX_PTIME, tx_ptime);
 
 	ralink_fe_w32(priv, pdma->dly_int_cfg,
-		      priv->dly_int_cfg);
+		      priv->dim.dly_int_cfg);
 }
 
 static bool ralink_uses_dsa(struct net_device *dev)
@@ -440,29 +445,29 @@ static bool ralink_uses_dsa(struct net_device *dev)
 
 static inline void ralink_fe_txq_error(struct ralink_fe_priv *priv, int q)
 {
-	struct ralink_fe_tx_ring *ring = &priv->tx_ring[q];
+	struct ralink_fe_tx_stats *tstats = &priv->tx_ring[q].tstats;
 
-	u64_stats_update_begin(&ring->syncp);
-	ring->errors++;
-	u64_stats_update_end(&ring->syncp);
+	u64_stats_update_begin(&tstats->syncp);
+	tstats->errors++;
+	u64_stats_update_end(&tstats->syncp);
 }
 
 static inline void ralink_fe_rxq_drop(struct ralink_fe_priv *priv, int q)
 {
-	struct ralink_fe_rx_ring *ring = &priv->rx_ring[q];
+	struct ralink_fe_rx_stats *rstats = &priv->rx_ring[q].rstats;
 
-	u64_stats_update_begin(&ring->syncp);
-	ring->dropped++;
-	u64_stats_update_end(&ring->syncp);
+	u64_stats_update_begin(&rstats->syncp);
+	rstats->dropped++;
+	u64_stats_update_end(&rstats->syncp);
 }
 
 static inline void ralink_fe_txq_drop(struct ralink_fe_priv *priv, int q)
 {
-	struct ralink_fe_tx_ring *ring = &priv->tx_ring[q];
+	struct ralink_fe_tx_stats *tstats = &priv->tx_ring[q].tstats;
 
-	u64_stats_update_begin(&ring->syncp);
-	ring->dropped++;
-	u64_stats_update_end(&ring->syncp);
+	u64_stats_update_begin(&tstats->syncp);
+	tstats->dropped++;
+	u64_stats_update_end(&tstats->syncp);
 }
 
 static void ralink_fe_hw_set_mac(struct ralink_fe_priv *priv, const u8 *mac)
@@ -560,7 +565,7 @@ static void ralink_fe_program_rings(struct ralink_fe_priv *priv)
 		ralink_fe_w32(priv, pdma->tx_base_ptr[q], ring->desc_dma);
 		ralink_fe_w32(priv, pdma->tx_max_cnt[q], RALINK_FE_TX_RING_SIZE);
 		ralink_fe_w32(priv, pdma->rst_idx, tx_rst[q]);
-		writel(0, priv->tx_cpu_idx[q]);
+		writel(0, priv->tx_ring[q].cpu_idx_reg);
 	}
 
 	for (q = 0; q < priv->rxqs; q++) {
@@ -571,7 +576,7 @@ static void ralink_fe_program_rings(struct ralink_fe_priv *priv)
 		ralink_fe_w32(priv, pdma->rx_max_cnt[q],
 						RALINK_FE_RX_RING_SIZE);
 		ralink_fe_w32(priv, pdma->rst_idx, rx_rst[q]);
-		writel(ring->cpu_idx, priv->rx_cpu_idx[q]);
+		writel(ring->cpu_idx, priv->rx_ring[q].cpu_idx_reg);
 	}
 }
 
@@ -631,7 +636,7 @@ static void ralink_fe_tx_ring_reset(struct ralink_fe_priv *priv, int q)
 	ring->cpu_idx = 0;
 	ring->clean_idx = 0;
 
-	writel(0, priv->tx_cpu_idx[q]);
+	writel(0, priv->tx_ring[q].cpu_idx_reg);
 }
 
 static void ralink_fe_rings_release(struct ralink_fe_priv *priv)
@@ -782,10 +787,10 @@ ralink_fe_tx_prepare_vlan(struct ralink_fe_priv *priv, struct sk_buff **pskb,
 	}
 
 	skb = __vlan_hwaccel_push_inside(skb);
+	*pskb = skb;
+
 	if (!skb)
 		return -ENOMEM;
-
-	*pskb = skb;
 
 	return 0;
 }
@@ -805,14 +810,12 @@ ralink_fe_tx_xmit_linear(struct ralink_fe_priv *priv,
 	u16 len;
 	u32 desc_info2;
 	u32 txinfo = 0;
-	int pn = (q & BIT(1)) ? 2 : 1;
-	int qn = (q & BIT(0)) ? 3 : 2;
 	int port = skb_get_queue_mapping(skb);
 
 	avail = (clean - first_desc - RALINK_FE_TX_STOP_RESERVE) &
 		RALINK_FE_TX_RING_MASK;
 	if (unlikely(avail < 1)) {
-		ring->ring_full++;
+		ring->tstats.ring_full++;
 		netif_tx_stop_queue(txq);
 		return NETDEV_TX_BUSY;
 	}
@@ -824,7 +827,8 @@ ralink_fe_tx_xmit_linear(struct ralink_fe_priv *priv,
 		txinfo |= TX4_DMA_ICO | TX4_DMA_UCO | TX4_DMA_TCO;
 
 	if (priv->soc->tx4_port == RA_TX4_PNQN)
-		txinfo |= TX4_DMA_PN(pn) | TX4_DMA_QN(qn);
+		txinfo |= TX4_DMA_PN(1) | TX4_DMA_QN(q);
+
 	if (priv->soc->tx4_port == RA_TX4_FP)
 		txinfo |= TX4_DMA_FP(BIT(port));
 
@@ -857,7 +861,7 @@ ralink_fe_tx_xmit_linear(struct ralink_fe_priv *priv,
 	netdev_tx_sent_queue(txq, skb->len);
 
 	if (!netdev_xmit_more() || netif_xmit_stopped(txq))
-		writel(new_cpu, priv->tx_cpu_idx[q]);
+		writel(new_cpu, priv->tx_ring[q].cpu_idx_reg);
 
 	return NETDEV_TX_OK;
 
@@ -887,8 +891,6 @@ ralink_fe_tx_xmit_sg(struct ralink_fe_priv *priv,
 	int needed_desc = (segs + 1) >> 1;
 	int i, fidx;
 	u32 txinfo = 0;
-	int pn = (q & BIT(1)) ? 2 : 1;
-	int qn = (q & BIT(0)) ? 3 : 2;
 	int port = skb_get_queue_mapping(skb);
 
 	/*
@@ -898,7 +900,7 @@ ralink_fe_tx_xmit_sg(struct ralink_fe_priv *priv,
 	avail = (clean - first_desc - RALINK_FE_TX_STOP_RESERVE) &
 		RALINK_FE_TX_RING_MASK;
 	if (unlikely(avail < needed_desc)) {
-		ring->ring_full++;
+		ring->tstats.ring_full++;
 		netif_tx_stop_queue(txq);
 		return NETDEV_TX_BUSY;
 	}
@@ -910,7 +912,8 @@ ralink_fe_tx_xmit_sg(struct ralink_fe_priv *priv,
 		txinfo |= TX4_DMA_ICO | TX4_DMA_UCO | TX4_DMA_TCO;
 
 	if (priv->soc->tx4_port == RA_TX4_PNQN)
-		txinfo |= TX4_DMA_PN(pn) | TX4_DMA_QN(qn);
+		txinfo |= TX4_DMA_PN(1) | TX4_DMA_QN(q);
+
 	if (priv->soc->tx4_port == RA_TX4_FP)
 		txinfo |= TX4_DMA_FP(BIT(port));
 
@@ -918,6 +921,9 @@ ralink_fe_tx_xmit_sg(struct ralink_fe_priv *priv,
 		ralink_fe_txq_drop(priv, q);
 		return NETDEV_TX_OK;
 	}
+
+	shinfo = skb_shinfo(skb);
+	nr_frags = shinfo->nr_frags;
 
 	for (i = 0; i < needed_desc; i++) {
 		u16 didx = (first_desc + i) & RALINK_FE_TX_RING_MASK;
@@ -994,7 +1000,7 @@ ralink_fe_tx_xmit_sg(struct ralink_fe_priv *priv,
 	netdev_tx_sent_queue(txq, skb->len);
 
 	if (!netdev_xmit_more() || netif_xmit_stopped(txq))
-		writel(new_cpu, priv->tx_cpu_idx[q]);
+		writel(new_cpu, priv->tx_ring[q].cpu_idx_reg);
 
 	return NETDEV_TX_OK;
 
@@ -1080,8 +1086,8 @@ static int ralink_fe_open(struct net_device *ndev)
 
 	priv->irq_mask = 0;
 
-	net_dim_setting(priv->ndev, &priv->rx_dim, false);
-	net_dim_setting(priv->ndev, &priv->tx_dim, true);
+	net_dim_setting(priv->ndev, &priv->dim.rx.core, false);
+	net_dim_setting(priv->ndev, &priv->dim.tx.core, true);
 
 	ralink_fe_dim_hw_setup(priv);
 
@@ -1141,8 +1147,8 @@ static int ralink_fe_stop(struct net_device *ndev)
 	napi_disable(&priv->tx_napi_all);
 	napi_disable(&priv->rx_napi_all);
 
-	cancel_work_sync(&priv->rx_dim.work);
-	cancel_work_sync(&priv->tx_dim.work);
+	cancel_work_sync(&priv->dim.rx.core.work);
+	cancel_work_sync(&priv->dim.tx.core.work);
 
 	if (ralink_fe_dma_disable(priv))
 		netdev_warn(ndev, "DMA did not stop cleanly\n");
@@ -1180,15 +1186,16 @@ static void ralink_fe_get_stats64(struct net_device *ndev,
 	int q;
 
 	for (q = 0; q < priv->rxqs; q++) {
-		struct ralink_fe_rx_ring *ring = &priv->rx_ring[q];
+		struct ralink_fe_rx_stats *rstats =
+			&priv->rx_ring[q].rstats;
 		u64 packets, bytes, dropped;
 
 		do {
-			start = u64_stats_fetch_begin(&ring->syncp);
-			packets = ring->packets;
-			bytes   = ring->bytes;
-			dropped = ring->dropped;
-		} while (u64_stats_fetch_retry(&ring->syncp, start));
+			start = u64_stats_fetch_begin(&rstats->syncp);
+			packets = rstats->packets;
+			bytes   = rstats->bytes;
+			dropped = rstats->dropped;
+		} while (u64_stats_fetch_retry(&rstats->syncp, start));
 
 		stats->rx_packets += packets;
 		stats->rx_bytes   += bytes;
@@ -1196,16 +1203,17 @@ static void ralink_fe_get_stats64(struct net_device *ndev,
 	}
 
 	for (q = 0; q < priv->txqs; q++) {
-		struct ralink_fe_tx_ring *ring = &priv->tx_ring[q];
+		struct ralink_fe_tx_stats *tstats =
+			&priv->tx_ring[q].tstats;
 		u64 packets, bytes, dropped, errors;
 
 		do {
-			start = u64_stats_fetch_begin(&ring->syncp);
-			packets = ring->packets;
-			bytes   = ring->bytes;
-			dropped = ring->dropped;
-			errors  = ring->errors;
-		} while (u64_stats_fetch_retry(&ring->syncp, start));
+			start = u64_stats_fetch_begin(&tstats->syncp);
+			packets = tstats->packets;
+			bytes   = tstats->bytes;
+			dropped = tstats->dropped;
+			errors  = tstats->errors;
+		} while (u64_stats_fetch_retry(&tstats->syncp, start));
 
 		stats->tx_packets += packets;
 		stats->tx_bytes   += bytes;
@@ -1224,6 +1232,7 @@ static int ralink_fe_setup_tc(struct net_device *dev,
 
 	switch (type) {
 	case TC_SETUP_BLOCK:
+		return ralink_fe_tc_setup_block(priv->ppe, dev, type_data);
 	case TC_SETUP_FT:
 		return ra_ppe_setup_tc(priv->ppe, dev, type_data);
 	default:
@@ -1255,7 +1264,7 @@ ralink_fe_rx_consume_one(struct ralink_fe_priv *priv, int q)
 	dma_addr_t dma;
 	u32 rxinfo2, rxinfo4, len;
 	int ret = 0;
-	u8 port;
+	u8 port = 0;
 	u8 reason;
 	u16 foe;
 
@@ -1269,7 +1278,7 @@ ralink_fe_rx_consume_one(struct ralink_fe_priv *priv, int q)
 
 	page = page_pool_dev_alloc_pages(ring->pp);
 	if (unlikely(!page)) {
-		ring->refill_fail++;
+		ring->rstats.refill_fail++;
 		ralink_fe_rxq_drop(priv, q);
 
 		page = b->page;
@@ -1325,10 +1334,9 @@ ralink_fe_rx_consume_one(struct ralink_fe_priv *priv, int q)
 
 	if ((priv->rx4_v2 || port) &&
 	    port < ARRAY_SIZE(priv->dsa_meta) &&
-	    priv->dsa_meta[port]) {
-		dev_info(priv->dev, "rx:port %d\n", port);
+	    priv->dsa_meta[port])
 		skb_dst_set_noref(skb, &priv->dsa_meta[port]->dst);
-	    }
+
 check_ppe:
 	if (!priv->ppe)
 		goto rx_normal;
@@ -1343,6 +1351,8 @@ check_ppe:
 		reason = RX4_V2_REASON_GET(rxinfo4);
 		foe = RX4_V2_FOE_GET(rxinfo4);
 	}
+	if (reason != 0x90)
+		pr_info("FE RX: reason: %02x\n", reason);
 
 	if (reason == priv->ppe_reason_unbind_rate) {
 		if (ra_ppe_offload_check(priv->ppe, foe, false)) {
@@ -1399,25 +1409,27 @@ static int ralink_fe_rx_poll_1q(struct napi_struct *napi, int budget)
 
 	if (work_done) {
 		if (rx_pkts) {
-			u64_stats_update_begin(&ring->syncp);
-			ring->packets += rx_pkts;
-			ring->bytes += rx_bytes;
-			u64_stats_update_end(&ring->syncp);
+			struct ralink_fe_rx_stats *rstats = &ring->rstats;
+
+			u64_stats_update_begin(&rstats->syncp);
+			rstats->packets += rx_pkts;
+			rstats->bytes += rx_bytes;
+			u64_stats_update_end(&rstats->syncp);
 		}
 
 		dma_wmb();
-		writel(ring->cpu_idx, priv->rx_cpu_idx[0]);
+		writel(ring->cpu_idx, ring->cpu_idx_reg);
 	}
 
-	priv->rx_dim_packets += work_done;
-	priv->rx_dim_bytes += rx_bytes;
+	priv->dim.rx.packets += work_done;
+	priv->dim.rx.bytes += rx_bytes;
 
-	dim_update_sample(priv->rx_dim_events,
-			  priv->rx_dim_packets,
-			  priv->rx_dim_bytes,
+	dim_update_sample(priv->dim.rx.events,
+			  priv->dim.rx.packets,
+			  priv->dim.rx.bytes,
 			  &sample);
 
-	net_dim(&priv->rx_dim, &sample);
+	net_dim(&priv->dim.rx.core, &sample);
 
 	if (work_done < budget) {
 		if (napi_complete_done(napi, work_done))
@@ -1476,38 +1488,42 @@ static int ralink_fe_rx_poll_2q(struct napi_struct *napi, int budget)
 	}
 
 	if (rx_pkts0) {
-		u64_stats_update_begin(&ring0->syncp);
-		ring0->packets += rx_pkts0;
-		ring0->bytes += rx_bytes0;
-		u64_stats_update_end(&ring0->syncp);
+		struct ralink_fe_rx_stats *rstats = &ring0->rstats;
+
+		u64_stats_update_begin(&rstats->syncp);
+		rstats->packets += rx_pkts0;
+		rstats->bytes += rx_bytes0;
+		u64_stats_update_end(&rstats->syncp);
 	}
 
 	if (rx_pkts1) {
-		u64_stats_update_begin(&ring1->syncp);
-		ring1->packets += rx_pkts1;
-		ring1->bytes += rx_bytes1;
-		u64_stats_update_end(&ring1->syncp);
-	}
+		struct ralink_fe_rx_stats *rstats = &ring1->rstats;
 
+		u64_stats_update_begin(&rstats->syncp);
+		rstats->packets += rx_pkts1;
+		rstats->bytes += rx_bytes1;
+		u64_stats_update_end(&rstats->syncp);
+	}
+	
 	if (touched0 || touched1) {
 		dma_wmb();
 
 		if (touched0)
-			writel(ring0->cpu_idx, priv->rx_cpu_idx[0]);
+			writel(ring0->cpu_idx, ring0->cpu_idx_reg);
 
 		if (touched1)
-			writel(ring1->cpu_idx, priv->rx_cpu_idx[1]);
+			writel(ring1->cpu_idx, ring1->cpu_idx_reg);
 	}
 
-	priv->rx_dim_packets += work_done;
-	priv->rx_dim_bytes += rx_bytes0 + rx_bytes1;
+	priv->dim.rx.packets += work_done;
+	priv->dim.rx.bytes += rx_bytes0 + rx_bytes1;
 
-	dim_update_sample(priv->rx_dim_events,
-			  priv->rx_dim_packets,
-			  priv->rx_dim_bytes,
+	dim_update_sample(priv->dim.rx.events,
+			  priv->dim.rx.packets,
+			  priv->dim.rx.bytes,
 			  &sample);
 
-	net_dim(&priv->rx_dim, &sample);
+	net_dim(&priv->dim.rx.core, &sample);
 
 	if (work_done < budget) {
 		if (napi_complete_done(napi, work_done))
@@ -1528,7 +1544,7 @@ ralink_fe_tx_clean_q(struct ralink_fe_priv *priv, int q, int budget)
 	int pkts = 0;
 	u32 bytes = 0;
 
-	dtx = (readl(priv->tx_dma_idx[q]) & 0x0fff) &
+	dtx = (readl(priv->tx_ring[q].dma_idx_reg) & 0x0fff) &
 	      RALINK_FE_TX_RING_MASK;
 
 	dma_rmb();
@@ -1555,13 +1571,15 @@ ralink_fe_tx_clean_q(struct ralink_fe_priv *priv, int q, int budget)
 	ring->clean_idx = clean;
 
 	if (pkts) {
-		u64_stats_update_begin(&ring->syncp);
-		ring->packets += pkts;
-		ring->bytes += bytes;
-		u64_stats_update_end(&ring->syncp);
+		struct ralink_fe_tx_stats *tstats = &ring->tstats;
 
-		priv->tx_dim_packets += pkts;
-		priv->tx_dim_bytes += bytes;
+		u64_stats_update_begin(&tstats->syncp);
+		tstats->packets += pkts;
+		tstats->bytes += bytes;
+		u64_stats_update_end(&tstats->syncp);
+
+		priv->dim.tx.packets += pkts;
+		priv->dim.tx.bytes += bytes;
 
 		netdev_tx_completed_queue(txq, pkts, bytes);
 	}
@@ -1617,11 +1635,12 @@ static int ralink_fe_tx_poll(struct napi_struct *napi, int budget)
 
 	priv->tx_poll_next = q;
 
-	dim_update_sample(priv->tx_dim_events,
-			  priv->tx_dim_packets,
-			  priv->tx_dim_bytes,
+	dim_update_sample(priv->dim.tx.events,
+			  priv->dim.tx.packets,
+			  priv->dim.tx.bytes,
 			  &sample);
-	net_dim(&priv->tx_dim, &sample);
+
+	net_dim(&priv->dim.tx.core, &sample);
 
 	if (work_done < budget) {
 		if (napi_complete_done(napi, work_done))
@@ -1643,14 +1662,14 @@ static irqreturn_t ralink_fe_irq(int irq, void *data)
 	writel(st, priv->int_status);
 
 	if (st & priv->rx_irq_mask) {
-		priv->rx_dim_events++;
+		priv->dim.rx.events++;
 
 		if (napi_schedule_prep(&priv->rx_napi_all))
 			__napi_schedule(&priv->rx_napi_all);
 	}
 
 	if (st & priv->tx_irq_mask) {
-		priv->tx_dim_events++;
+		priv->dim.tx.events++;
 
 		if (napi_schedule_prep(&priv->tx_napi_all))
 			__napi_schedule(&priv->tx_napi_all);
@@ -1735,41 +1754,43 @@ static void ralink_fe_get_ethtool_stats(struct net_device *ndev,
 	unsigned int q, i = 0;
 
 	for (q = 0; q < priv->txqs; q++) {
-		struct ralink_fe_tx_ring *ring = &priv->tx_ring[q];
+		struct ralink_fe_tx_stats *tstats =
+			&priv->tx_ring[q].tstats;
 		unsigned int start;
 		u64 pkts, bytes, errors, dropped;
 
 		do {
-			start = u64_stats_fetch_begin(&ring->syncp);
-			pkts = ring->packets;
-			bytes = ring->bytes;
-			errors = ring->errors;
-			dropped = ring->dropped;
-		} while (u64_stats_fetch_retry(&ring->syncp, start));
+			start = u64_stats_fetch_begin(&tstats->syncp);
+			pkts = tstats->packets;
+			bytes = tstats->bytes;
+			errors = tstats->errors;
+			dropped = tstats->dropped;
+		} while (u64_stats_fetch_retry(&tstats->syncp, start));
 
 		data[i++] = pkts;
 		data[i++] = bytes;
 		data[i++] = errors;
 		data[i++] = dropped;
-		data[i++] = READ_ONCE(ring->ring_full);
+		data[i++] = READ_ONCE(tstats->ring_full);
 	}
 
 	for (q = 0; q < priv->rxqs; q++) {
-		struct ralink_fe_rx_ring *ring = &priv->rx_ring[q];
+		struct ralink_fe_rx_stats *rstats =
+			&priv->rx_ring[q].rstats;
 		unsigned int start;
 		u64 pkts, bytes, dropped;
 
 		do {
-			start = u64_stats_fetch_begin(&ring->syncp);
-			pkts = ring->packets;
-			bytes = ring->bytes;
-			dropped = ring->dropped;
-		} while (u64_stats_fetch_retry(&ring->syncp, start));
+			start = u64_stats_fetch_begin(&rstats->syncp);
+			pkts = rstats->packets;
+			bytes = rstats->bytes;
+			dropped = rstats->dropped;
+		} while (u64_stats_fetch_retry(&rstats->syncp, start));
 
 		data[i++] = pkts;
 		data[i++] = bytes;
 		data[i++] = dropped;
-		data[i++] = READ_ONCE(ring->refill_fail);
+		data[i++] = READ_ONCE(rstats->refill_fail);
 	}
 }
 
@@ -1803,10 +1824,15 @@ static void ralink_fe_setup_netdev(struct net_device *ndev,
 
 	if (priv->soc->tx4_port != RA_TX4_NONE)
 		ndev->hw_features |= NETIF_F_HW_VLAN_CTAG_TX;
+	
+	if (priv->soc->has_tso && mt7620_get_eco() >= 5) {
+		ndev->hw_features |= NETIF_F_TSO | NETIF_F_TSO6;
+		ndev->features |= NETIF_F_TSO | NETIF_F_TSO6;
+	}
 
 	ndev->features = ndev->hw_features;
 	ndev->vlan_features = ndev->hw_features;
-
+	
 	ndev->max_mtu = RALINK_FE_MAX_DMA_LEN - VLAN_ETH_HLEN;
 	ndev->netdev_ops = &ralink_fe_netdev_ops;
 	ndev->ethtool_ops = &ralink_fe_ethtool_ops;
@@ -1916,10 +1942,10 @@ static int ralink_fe_init_queues(struct net_device *ndev,
 		return -EINVAL;
 
 	for (q = 0; q < priv->rxqs; q++)
-		u64_stats_init(&priv->rx_ring[q].syncp);
+		u64_stats_init(&priv->rx_ring[q].rstats.syncp);
 
 	for (q = 0; q < priv->txqs; q++)
-		u64_stats_init(&priv->tx_ring[q].syncp);
+		u64_stats_init(&priv->tx_ring[q].tstats.syncp);
 
 	netif_napi_add_tx_weight(ndev, &priv->tx_napi_all,
 				 ralink_fe_tx_poll,
@@ -2316,12 +2342,17 @@ static int ralink_fe_probe(struct platform_device *pdev)
 		return err;
 
 	for (q = 0; q < priv->txqs; q++) {
-		priv->tx_cpu_idx[q] = priv->base + pdma->tx_cpu_idx[q];
-		priv->tx_dma_idx[q] = priv->base + pdma->tx_dma_idx[q];
+		struct ralink_fe_tx_ring *ring = &priv->tx_ring[q];
+
+		ring->cpu_idx_reg = priv->base + pdma->tx_cpu_idx[q];
+		ring->dma_idx_reg = priv->base + pdma->tx_dma_idx[q];
 	}
 
-	for (q = 0; q < priv->rxqs; q++)
-		priv->rx_cpu_idx[q] = priv->base + pdma->rx_cpu_idx[q];
+	for (q = 0; q < priv->rxqs; q++) {
+		struct ralink_fe_rx_ring *ring = &priv->rx_ring[q];
+
+		ring->cpu_idx_reg = priv->base + pdma->rx_cpu_idx[q];
+	}
 
 	priv->int_status = priv->base + pdma->int_status;
 	priv->int_enable = priv->base + pdma->int_enable;
@@ -2661,7 +2692,7 @@ static const struct ralink_fe_soc_data mt7620_data = {
 
 	.rx4_v2 = true,
 	.rx4_sp_valid = true,
-
+	.has_tso = true,
 	.tx4_port = RA_TX4_FP,
 	.vlan_id_base = 0x430,
 	/* MT7620 GDM: enable checksum verification */

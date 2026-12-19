@@ -11,6 +11,8 @@
 #include <linux/spinlock.h>
 #include <linux/types.h>
 
+#include "ra_acl_v1.h"
+
 struct net_device;
 struct ralink_fe_priv;
 struct ra_ppe;
@@ -49,7 +51,7 @@ struct ra_ppe {
 	 * Serializes direct manipulation of hardware-visible FOE entries.
 	 */
 	spinlock_t lock;
-
+	spinlock_t reg_lock;
 	/*
 	 * Linux-authorized offload flows.
 	 *
@@ -64,6 +66,9 @@ struct ra_ppe {
 
 	struct list_head flow_block_cb_list;
 	struct mutex flow_lock;
+#if IS_ENABLED(CONFIG_RALINK_FE_PPE_V1)
+	struct ra_acl_v1_state acl_v1;
+#endif
 };
 
 static inline u32 ra_ppe_r32(struct ra_ppe *ppe, u32 reg)
@@ -79,13 +84,16 @@ static inline void ra_ppe_w32(struct ra_ppe *ppe, u32 reg, u32 val)
 static inline void ra_ppe_m32(struct ra_ppe *ppe, u32 reg,
 			      u32 mask, u32 val)
 {
+	unsigned long flags;
 	u32 data;
 
+	spin_lock_irqsave(&ppe->reg_lock, flags);
 	data = ra_ppe_r32(ppe, reg);
 	data &= ~mask;
 	data |= val & mask;
 
 	ra_ppe_w32(ppe, reg, data);
+	spin_unlock_irqrestore(&ppe->reg_lock, flags);
 }
 
 int ra_ppe_init(struct ralink_fe_priv *priv);
